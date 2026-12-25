@@ -1,0 +1,94 @@
+name: Windows
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+
+# Por defecto solo lectura; el permiso de escritura se da únicamente al job que publica.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Tests
+            command: cargo test --locked
+          - name: Clippy
+            command: cargo clippy --locked --all-targets -- -D warnings
+    steps:
+      # Acciones fijadas por commit: una etiqueta se puede mover, un commit no.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.name }}
+      - run: ${{ matrix.command }}
+
+  # Se compila en cada push, para no descubrir un fallo al publicar una versión.
+  build:
+    name: Ejecutable
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # Incluye el runtime de C: el .exe no necesita Visual C++ Redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Sin caché: lo que se publica se compila siempre desde cero.
+      - run: cargo build --release --locked
+      - name: Comprobar que arranca
+        shell: bash
+        run: |
+          ls -l target/release/torrent-tui.exe
+          target/release/torrent-tui.exe --version
+          mkdir dist
+          cp target/release/torrent-tui.exe README.md dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publicar
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: La etiqueta coincide con la versión de Cargo.toml
+        run: grep -qx "version = \"${TAG#v}\"" Cargo.toml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - name: Crear la release
+        run: |
+          zip="torrent-tui-$TAG-windows-x86_64.zip"
+          (cd dist && zip -9 "../$zip" torrent-tui.exe README.md)
+          gh release create "$TAG" "$zip" --verify-tag --title "torrent-tui $TAG" --generate-notes
