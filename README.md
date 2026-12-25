@@ -1,76 +1,166 @@
+<div align="center">
+
 # torrent-tui
 
-Cliente de torrents minimalista en terminal (TUI) basado en [librqbit](https://crates.io/crates/librqbit) y [ratatui](https://ratatui.rs). **Solo descarga**: no sube datos ni hace seeding. Admite varias descargas simultáneas en una sola sesión.
+**Descarga torrents sin salir de la terminal.**<br>
+Rápido, ligero y solo de descarga: ni sube datos ni hace seeding.
 
-## Uso
+[![Windows](https://github.com/erik-ggg/torrent-tui/actions/workflows/windows.yml/badge.svg?branch=master)](https://github.com/erik-ggg/torrent-tui/actions/workflows/windows.yml)
+[![Versión](https://img.shields.io/github/v/release/erik-ggg/torrent-tui?label=versi%C3%B3n&color=39c5cf)](https://github.com/erik-ggg/torrent-tui/releases/latest)
+[![Hecho con Rust](https://img.shields.io/badge/hecho%20con-Rust-e3b341?logo=rust&logoColor=white)](https://www.rust-lang.org)
+![Plataformas](https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-30363d)
+
+[Instalación](#-instalación) · [Uso](#-uso) · [Teclas](#%EF%B8%8F-teclas) · [Configuración](#%EF%B8%8F-configuración) · [Desarrollo](#%EF%B8%8F-desarrollo)
+
+<img src="docs/captura.svg" alt="torrent-tui con cuatro torrents: uno completado, dos descargando y uno en pausa" width="100%">
+
+</div>
+
+## ✨ Qué ofrece
+
+- 🧲 **Magnets y archivos `.torrent`**, desde la línea de comandos o desde la propia interfaz, con explorador de archivos incluido.
+- ⚡ **Varias descargas a la vez**, con progreso, velocidad, ETA, peers y detalle por archivo.
+- 💾 **Continúa donde lo dejaste**: la lista se guarda sola y las descargas a medias se reanudan al volver a abrir.
+- 🛡️ **No pisa tus archivos**: si algo con ese nombre ya existe, pregunta antes de tocarlo.
+- 🔒 **Discreto**: no abre puertos, no tiene API HTTP y, en macOS y Linux, sus datos solo los puede leer tu usuario.
+- 🪶 **Un único ejecutable** de unos 10 MB, sin nada más que instalar.
+
+## 📦 Instalación
+
+### Windows (64 bits)
+
+1. Descarga el zip de la [**última versión**](https://github.com/erik-ggg/torrent-tui/releases/latest) y descomprímelo.
+2. Ejecuta `torrent-tui.exe`, mejor desde Windows Terminal.
+
+> [!NOTE]
+> El ejecutable no está firmado, así que SmartScreen puede mostrar un aviso la primera vez.
+
+### macOS y Linux
+
+Con [Rust](https://rustup.rs) instalado:
 
 ```sh
-cargo run --release -- [FUENTE...] [-o <DIRECTORIO>]
+cargo install --locked --git https://github.com/erik-ggg/torrent-tui
 ```
 
-- `FUENTE`: cero o más rutas a archivos `.torrent` o enlaces `magnet:`. Sin argumentos se abre la interfaz vacía y se añaden desde ella.
-- `-o`, `--output`: directorio de salida solo para esta ejecución (tiene prioridad sobre la configuración y no se guarda).
-
-Ejemplos:
+## 🚀 Uso
 
 ```sh
-torrent-tui
-torrent-tui debian.torrent otro.torrent -o ~/Descargas
-torrent-tui "magnet:?xt=urn:btih:..."
+torrent-tui                                       # abre la interfaz
+torrent-tui debian.torrent otro.torrent           # añade uno o varios archivos
+torrent-tui "magnet:?xt=urn:btih:..."             # añade un magnet
+torrent-tui debian.torrent -o ~/Descargas         # elige la carpeta para esta ejecución
 ```
 
-## Teclas
+`-o` (`--output`) tiene prioridad sobre la configuración y no se guarda.
+
+## ⌨️ Teclas
 
 | Tecla | Acción |
-| --- | --- |
-| `↑` / `↓` | Seleccionar torrent |
-| `p` | Pausar / reanudar el seleccionado (o decidir, si está en "Ya existe") |
-| `d` | Quitar de la lista (pide confirmación `y`/`n`; nunca borra archivos) |
-| `m` | Añadir un enlace magnet (pegar y Enter) |
-| `o` | Explorador de archivos para elegir un `.torrent` |
-| `c` | Configuración (carpeta de descargas) |
-| `q` / `Esc` | Salir (`Esc` cierra antes los diálogos) |
-| `Ctrl+C` | Salir |
+| :---: | --- |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Seleccionar torrent |
+| <kbd>o</kbd> | Explorador de archivos para elegir un `.torrent` |
+| <kbd>m</kbd> | Añadir un enlace magnet (pegar y <kbd>Enter</kbd>) |
+| <kbd>p</kbd> | Pausar o reanudar (o decidir, si está en «Ya existe») |
+| <kbd>d</kbd> | Quitar de la lista; pide confirmación y nunca borra lo descargado |
+| <kbd>c</kbd> | Configuración (carpeta de descargas) |
+| <kbd>q</kbd> <kbd>Esc</kbd> | Salir (<kbd>Esc</kbd> cierra antes los diálogos) |
 
-En el explorador: `↑`/`↓` mover, `Enter` abre la carpeta o añade el `.torrent`, `Backspace`/`←` sube a la carpeta superior, `Esc` cancela. Solo muestra carpetas y archivos `.torrent` (sin ocultos) y empieza en tu carpeta personal o en la última carpeta usada.
+<details>
+<summary><b>Teclas del explorador de archivos</b></summary>
+<br>
 
-La tabla muestra nombre, estado, porcentaje, tamaño, velocidad y ETA; debajo, el detalle del torrent seleccionado (carpeta, peers, descargado/restante y archivos). La barra de estado muestra la velocidad total de descarga y avisos (por ejemplo, si el torrent ya estaba en la lista). Al terminar, cada torrent muestra "Completado" y se retira de la sesión (sin borrar los archivos).
+| Tecla | Acción |
+| :---: | --- |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Moverse |
+| <kbd>Enter</kbd> | Abrir la carpeta o añadir el `.torrent` |
+| <kbd>Backspace</kbd> <kbd>←</kbd> | Subir a la carpeta superior |
+| <kbd>Esc</kbd> | Cancelar |
 
-## Archivos que ya existen
+Solo muestra carpetas y archivos `.torrent`, sin ocultos. Empieza en tu carpeta personal o en la última que usaste.
 
-Si al añadir un torrent ya hay archivos con los mismos nombres en su carpeta, no se tocan: el torrent queda en "Ya existe" y se pregunta qué hacer.
+</details>
 
-- `y`: usarlos. Se conserva lo que coincida con el torrent y **se sobrescribe el resto**.
-- `n`: quitar el torrent de la lista, sin tocar los archivos.
-- `Esc`: decidirlo más tarde con `p`.
+## 🛡️ Tus archivos, a salvo
 
-Los torrents que ya habían empezado a descargarse continúan sin preguntar. Los que estaban a medias en una lista guardada por una versión anterior preguntan una vez.
+Si al añadir un torrent ya hay archivos con los mismos nombres en su carpeta, no se tocan hasta que decidas:
 
-## Configuración
+<div align="center">
+<img src="docs/archivos-existentes.svg" alt="Aviso de torrent-tui antes de sobrescribir un archivo existente" width="85%">
+</div>
 
-Se guarda en `config.toml` dentro del directorio de configuración del sistema (en macOS: `~/Library/Application Support/torrent-tui/config.toml`; en Linux: `~/.config/torrent-tui/config.toml`). Puedes cambiar ese directorio con la variable de entorno `TORRENT_TUI_CONFIG_DIR`.
+- <kbd>y</kbd> **Usarlos.** Conserva lo que coincida con el torrent y **sobrescribe el resto**.
+- <kbd>n</kbd> **Quitar el torrent**, sin tocar los archivos.
+- <kbd>Esc</kbd> **Decidirlo luego** con <kbd>p</kbd>.
+
+Las descargas que ya habían empezado continúan sin preguntar.
+
+## ⚙️ Configuración
+
+Se edita desde la interfaz con <kbd>c</kbd> y se guarda en `config.toml`:
 
 ```toml
 download_dir = "/Users/yo/Downloads"
 ```
 
-`download_dir` es la carpeta de las descargas nuevas (por defecto, tu carpeta de Descargas). Se edita con `c`: admite `~` inicial, crea la carpeta si no existe y muestra un error si no puede. El cambio solo afecta a los torrents que se añadan después.
+Admite `~` al principio y crea la carpeta si no existe. El cambio solo afecta a los torrents que añadas después. Por defecto se usa tu carpeta de Descargas.
 
-## Lista de torrents
+<details>
+<summary><b>Dónde se guarda todo</b></summary>
+<br>
 
-La lista se guarda automáticamente y se recupera al volver a abrir la aplicación:
+| | macOS | Linux |
+| --- | --- | --- |
+| Configuración | `~/Library/Application Support/torrent-tui/config.toml` | `~/.config/torrent-tui/config.toml` |
+| Lista de torrents | `~/Library/Application Support/torrent-tui/` | `~/.local/share/torrent-tui/` |
 
-- Los torrents a medias se vuelven a añadir; librqbit comprueba lo que ya hay en disco y continúa desde ahí. Si estaban en pausa, siguen en pausa.
-- Los completados se muestran con su resumen, sin volver a la sesión (no se recalculan hashes ni se hace seeding).
-- Se guarda una copia de cada `.torrent` añadido, así que puedes mover o borrar el original.
-- Quitar un torrent con `d` lo elimina también de la lista guardada (los archivos descargados no se tocan).
+La variable de entorno `TORRENT_TUI_CONFIG_DIR` cambia ambas ubicaciones.
 
-Se guarda en `torrents.toml` y `torrents/` dentro del directorio de datos (en macOS: `~/Library/Application Support/torrent-tui/`; en Linux: `~/.local/share/torrent-tui/`). `TORRENT_TUI_CONFIG_DIR` también cambia esta ubicación.
+- La lista está en `torrents.toml`, y en `torrents/` hay una copia de cada `.torrent` pendiente: puedes mover o borrar el original.
+- Al reabrir, se comprueba lo que ya hay en disco y se continúa desde ahí. Lo que estaba en pausa sigue en pausa.
+- Los torrents completados se muestran con su resumen, sin volver a comprobarlos.
+- Solo puede haber una instancia abierta por directorio de datos.
 
-En macOS y Linux estos archivos solo los puede leer tu usuario, porque los enlaces pueden incluir claves de trackers privados. Solo puede haber una instancia abierta por directorio de datos.
+</details>
 
-## Sin subida
+## 🚫 Solo descarga
 
-La subida está desactivada con la feature `disable-upload` de librqbit (no se anuncian piezas ni se atienden peticiones), no se abre puerto de escucha y no hay API HTTP. La persistencia propia de librqbit tampoco se usa: la lista la guarda la aplicación (ver arriba).
+La subida está desactivada con la feature `disable-upload` de librqbit: no se anuncian piezas, no se atienden peticiones y no se abre ningún puerto de escucha. Al completarse, cada torrent se retira de la sesión sin borrar los archivos.
 
-Nota: al no subir, algunos peers pueden estrangularte (choke) o ignorarte, por lo que las descargas pueden ser más lentas que con un cliente normal.
+> [!IMPORTANT]
+> Como no se sube nada, algunos peers pueden limitarte o ignorarte, y las descargas pueden ir más lentas que con un cliente normal.
+
+## 🛠️ Desarrollo
+
+```sh
+cargo run -- [FUENTE...]
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+En cada push, GitHub Actions pasa los tests y clippy en Windows, compila el `.exe` y comprueba que arranca.
+
+<details>
+<summary><b>Publicar una versión</b></summary>
+<br>
+
+1. Cambia `version` en `Cargo.toml` y ejecuta `cargo check` para actualizar `Cargo.lock`.
+2. Haz commit y push de los dos archivos.
+3. Crea y sube la etiqueta con el mismo número:
+
+   ```sh
+   git tag v0.1.1 && git push origin v0.1.1
+   ```
+
+Si todo pasa y la etiqueta coincide con la versión, el zip de Windows se publica solo en [Releases](https://github.com/erik-ggg/torrent-tui/releases).
+
+</details>
+
+---
+
+<div align="center">
+
+Hecho con [librqbit](https://crates.io/crates/librqbit) y [ratatui](https://ratatui.rs).<br>
+<sub>En las capturas: <i>Sintel</i>, <i>Big Buck Bunny</i>, <i>Cosmos Laundromat</i> y <i>Tears of Steel</i>, películas libres de <a href="https://studio.blender.org/films/">Blender Studio</a>.</sub>
+
+</div>
