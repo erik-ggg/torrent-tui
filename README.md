@@ -10,16 +10,17 @@ Rápido, ligero y solo de descarga: ni sube datos ni hace seeding.
 [![Hecho con Rust](https://img.shields.io/badge/hecho%20con-Rust-e3b341?logo=rust&logoColor=white)](https://www.rust-lang.org)
 ![Plataformas](https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-30363d)
 
-[Instalación](#-instalación) · [Uso](#-uso) · [Teclas](#%EF%B8%8F-teclas) · [Configuración](#%EF%B8%8F-configuración) · [Desarrollo](#%EF%B8%8F-desarrollo)
+[Instalación](#-instalación) · [Temas](#-temas) · [Uso](#-uso) · [Teclas](#%EF%B8%8F-teclas) · [Configuración](#%EF%B8%8F-configuración) · [Desarrollo](#%EF%B8%8F-desarrollo)
 
-<img src="docs/captura.svg" alt="torrent-tui con cuatro torrents: uno completado, dos descargando y uno en pausa" width="100%">
+<img src="docs/captura.svg" alt="torrent-tui con el tema Neón y cuatro torrents: uno completado, dos descargando y uno en pausa" width="100%">
 
 </div>
 
 ## ✨ Qué ofrece
 
 - 🧲 **Magnets y archivos `.torrent`**, desde la línea de comandos o desde la propia interfaz, con explorador de archivos incluido.
-- ⚡ **Varias descargas a la vez**, con progreso, velocidad, ETA, peers y detalle por archivo.
+- ⚡ **Varias descargas a la vez**, con gráfica de velocidad, ETA, peers y progreso por archivo.
+- 🎨 **Nueve temas**, del neón al claro, con vista previa en vivo.
 - 💾 **Continúa donde lo dejaste**: la lista se guarda sola y las descargas a medias se reanudan al volver a abrir.
 - 🛡️ **No pisa tus archivos**: si algo con ese nombre ya existe, pregunta antes de tocarlo.
 - 🔒 **Discreto**: no abre puertos, no tiene API HTTP y, en macOS y Linux, sus datos solo los puede leer tu usuario.
@@ -43,6 +44,43 @@ Con [Rust](https://rustup.rs) instalado:
 cargo install --locked --git https://github.com/erik-ggg/torrent-tui
 ```
 
+## 🎨 Temas
+
+Pulsa <kbd>t</kbd> y muévete con <kbd>↑</kbd> <kbd>↓</kbd>: el tema se aplica al momento. <kbd>Enter</kbd> lo guarda y <kbd>Esc</kbd> vuelve al que tenías.
+
+<div align="center">
+<img src="docs/temas/selector.svg" alt="Selector de temas con vista previa en vivo" width="85%">
+</div>
+
+La captura de la portada es **Neón**. Estos son los demás:
+
+<details open>
+<summary><b>Galería</b></summary>
+<br>
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/temas/clasico.svg" alt="Tema Clásico"><br><b>Clásico</b></td>
+<td align="center" width="50%"><img src="docs/temas/tokyo-night.svg" alt="Tema Tokyo Night"><br><b>Tokyo Night</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/temas/dracula.svg" alt="Tema Dracula"><br><b>Dracula</b></td>
+<td align="center" width="50%"><img src="docs/temas/catppuccin.svg" alt="Tema Catppuccin Mocha"><br><b>Catppuccin Mocha</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/temas/nord.svg" alt="Tema Nord"><br><b>Nord</b></td>
+<td align="center" width="50%"><img src="docs/temas/gruvbox.svg" alt="Tema Gruvbox"><br><b>Gruvbox</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/temas/matrix.svg" alt="Tema Matrix"><br><b>Matrix</b></td>
+<td align="center" width="50%"><img src="docs/temas/papel.svg" alt="Tema Papel"><br><b>Papel</b></td>
+</tr>
+</table>
+
+</details>
+
+El tema inicial es **Clásico**, que usa los colores de tu terminal. Si tu terminal no admite color de 24 bits, los demás se adaptan a 256 colores.
+
 ## 🚀 Uso
 
 ```sh
@@ -63,6 +101,7 @@ torrent-tui debian.torrent -o ~/Descargas         # elige la carpeta para esta e
 | <kbd>m</kbd> | Añadir un enlace magnet (pegar y <kbd>Enter</kbd>) |
 | <kbd>p</kbd> | Pausar o reanudar (o decidir, si está en «Ya existe») |
 | <kbd>d</kbd> | Quitar de la lista; pide confirmación y nunca borra lo descargado |
+| <kbd>t</kbd> | Cambiar de tema |
 | <kbd>c</kbd> | Configuración (carpeta de descargas) |
 | <kbd>q</kbd> <kbd>Esc</kbd> | Salir (<kbd>Esc</kbd> cierra antes los diálogos) |
 
@@ -97,13 +136,15 @@ Las descargas que ya habían empezado continúan sin preguntar.
 
 ## ⚙️ Configuración
 
-Se edita desde la interfaz con <kbd>c</kbd> y se guarda en `config.toml`:
+Se edita desde la interfaz y se guarda en `config.toml`:
 
 ```toml
 download_dir = "/Users/yo/Downloads"
+theme = "neon"
 ```
 
-Admite `~` al principio y crea la carpeta si no existe. El cambio solo afecta a los torrents que añadas después. Por defecto se usa tu carpeta de Descargas.
+- **`download_dir`** (<kbd>c</kbd>): carpeta de las descargas nuevas; por defecto, tu carpeta de Descargas. Al editarla en la interfaz admite `~` al principio y se crea si no existe. No afecta a los torrents ya añadidos.
+- **`theme`** (<kbd>t</kbd>): `clasico`, `neon`, `tokyo-night`, `dracula`, `catppuccin`, `nord`, `gruvbox`, `matrix` o `papel`.
 
 <details>
 <summary><b>Dónde se guarda todo</b></summary>

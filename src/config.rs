@@ -14,12 +14,15 @@ const CONFIG_DIR_ENV: &str = "TORRENT_TUI_CONFIG_DIR";
 pub struct Config {
     /// Carpeta donde se guardan las descargas nuevas.
     pub download_dir: PathBuf,
+    /// Tema de la interfaz (los nombres están en `theme.rs`; uno desconocido se ignora).
+    pub theme: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             download_dir: default_download_dir(),
+            theme: crate::theme::THEMES[0].id.to_string(),
         }
     }
 }
@@ -63,11 +66,6 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("no se pudo leer {}", path.display())),
         }
-    }
-
-    pub fn save(&self) -> Result<()> {
-        let path = config_path().context("no se encontró el directorio de configuración")?;
-        self.save_to(&path)
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
@@ -114,6 +112,7 @@ mod tests {
         let path = tmp.path().join("sub").join("config.toml");
         let cfg = Config {
             download_dir: PathBuf::from("/algun/sitio"),
+            theme: "neon".into(),
         };
         cfg.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path).unwrap(), cfg);
@@ -124,6 +123,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = Config::load_from(&tmp.path().join("no.toml")).unwrap();
         assert_eq!(cfg, Config::default());
+    }
+
+    #[test]
+    fn file_without_theme_keeps_working() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "download_dir = \"/d\"\n").unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.download_dir, PathBuf::from("/d"));
+        assert_eq!(cfg.theme, Config::default().theme);
     }
 
     #[test]

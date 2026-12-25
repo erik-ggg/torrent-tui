@@ -4,6 +4,7 @@ mod file_browser;
 mod fsutil;
 mod input;
 mod store;
+mod theme;
 mod torrent;
 mod ui;
 

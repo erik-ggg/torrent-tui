@@ -1,9 +1,10 @@
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::{
     DefaultTerminal,
     crossterm::{
@@ -20,6 +21,7 @@ use crate::{
     config::{self, Config},
     file_browser::FileBrowser,
     input::TextInput,
+    theme::{self, Theme},
     torrent::{self, Torrents},
     ui,
 };
@@ -27,6 +29,8 @@ use crate::{
 const REFRESH: Duration = Duration::from_millis(500);
 const INPUT_POLL: Duration = Duration::from_millis(50);
 const STATUS_TTL: Duration = Duration::from_secs(5);
+/// Muestras guardadas para la gráfica de velocidad (una por actualización).
+const SPEED_SAMPLES: usize = 240;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -37,6 +41,7 @@ pub enum Mode {
     ConfirmDelete,
     /// El torrent seleccionado sobrescribiría archivos que ya existen.
     ConfirmOverwrite,
+    Themes,
 }
 
 /// Mensaje transitorio de la barra de estado.
@@ -61,6 +66,15 @@ pub struct App {
     /// Última carpeta usada en el explorador durante esta ejecución.
     last_browse_dir: Option<PathBuf>,
     pub status: Option<Status>,
+    pub theme: &'static Theme,
+    /// Tema que había al abrir el selector, para volver a él al cancelar.
+    previous_theme: &'static Theme,
+    /// Si la terminal admite color de 24 bits.
+    pub truecolor: bool,
+    /// Velocidad total en las últimas actualizaciones, de la más antigua a la más reciente.
+    pub speed_history: VecDeque<u64>,
+    /// Dónde se guarda la configuración (None: no se encontró el directorio).
+    config_path: Option<PathBuf>,
     quit: bool,
 }
 
@@ -75,7 +89,7 @@ pub async fn run(torrents: Torrents, config: Config, download_dir: PathBuf) -> R
     }));
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
 
-    let result = App::new(torrents, config, download_dir)
+    let result = App::new(torrents, config, download_dir, config::config_path())
         .run(&mut terminal)
         .await;
 
@@ -85,7 +99,13 @@ pub async fn run(torrents: Torrents, config: Config, download_dir: PathBuf) -> R
 }
 
 impl App {
-    fn new(torrents: Torrents, config: Config, download_dir: PathBuf) -> Self {
+    fn new(
+        torrents: Torrents,
+        config: Config,
+        download_dir: PathBuf,
+        config_path: Option<PathBuf>,
+    ) -> Self {
+        let theme = Theme::find(&config.theme);
         let mut app = Self {
             torrents,
             table: TableState::default(),
@@ -97,6 +117,11 @@ impl App {
             browser: None,
             last_browse_dir: None,
             status: None,
+            theme,
+            previous_theme: theme,
+            truecolor: theme::supports_truecolor(),
+            speed_history: VecDeque::new(),
+            config_path,
             quit: false,
         };
         app.sync_selection();
@@ -136,6 +161,7 @@ impl App {
             if last_refresh.elapsed() >= REFRESH {
                 last_refresh = Instant::now();
                 dirty = self.refresh().await;
+                dirty |= self.sample_speed();
             }
         }
         // Deja guardado lo que haya cambiado desde la última actualización.
@@ -197,6 +223,17 @@ impl App {
         self.mode = Mode::ConfirmOverwrite;
     }
 
+    /// Apunta la velocidad actual y devuelve si la gráfica tiene algo que mostrar.
+    fn sample_speed(&mut self) -> bool {
+        if self.speed_history.len() == SPEED_SAMPLES {
+            self.speed_history.pop_front();
+        }
+        self.speed_history
+            .push_back(self.torrents.total_speed() as u64);
+        // Al terminar las descargas la gráfica se vacía sola y se deja de redibujar.
+        self.speed_history.iter().any(|v| *v > 0)
+    }
+
     fn notify(&mut self, text: impl Into<String>, is_error: bool) {
         self.status = Some(Status {
             text: text.into(),
@@ -228,6 +265,7 @@ impl App {
             Mode::Settings => self.key_settings(key.code),
             Mode::ConfirmDelete => self.key_confirm_delete(key.code).await,
             Mode::ConfirmOverwrite => self.key_confirm_overwrite(key.code).await,
+            Mode::Themes => self.key_themes(key.code),
         }
     }
 
@@ -273,6 +311,10 @@ impl App {
                     .unwrap_or_else(|| PathBuf::from("."));
                 self.browser = Some(FileBrowser::new(dir));
                 self.mode = Mode::FileBrowser;
+            }
+            KeyCode::Char('t') => {
+                self.previous_theme = self.theme;
+                self.mode = Mode::Themes;
             }
             KeyCode::Char('c') => {
                 self.input = TextInput::with_text(self.config.download_dir.to_string_lossy());
@@ -361,12 +403,43 @@ impl App {
         let dir = config::prepare_dir(self.input.text())?;
         let mut config = self.config.clone();
         config.download_dir = dir.clone();
-        config.save()?;
-        self.config = config;
+        self.save_config(config)?;
         // Aplica solo a los torrents nuevos (y sustituye a `-o` en esta ejecución).
         self.download_dir = dir;
         self.notify("Configuración guardada", false);
         Ok(())
+    }
+
+    fn save_config(&mut self, config: Config) -> Result<()> {
+        let path = self
+            .config_path
+            .as_ref()
+            .context("no se encontró el directorio de configuración")?;
+        config.save_to(path)?;
+        self.config = config;
+        Ok(())
+    }
+
+    /// Selector de temas: al moverse se aplica el tema para verlo en directo.
+    fn key_themes(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Up => self.theme = self.theme.step(-1),
+            KeyCode::Down | KeyCode::Char('t') => self.theme = self.theme.step(1),
+            KeyCode::Esc => {
+                self.theme = self.previous_theme;
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                let mut config = self.config.clone();
+                config.theme = self.theme.id.to_string();
+                match self.save_config(config) {
+                    Ok(()) => self.notify(format!("Tema: {}", self.theme.name), false),
+                    Err(e) => self.notify(format!("No se pudo guardar el tema: {e:#}"), true),
+                }
+            }
+            _ => {}
+        }
     }
 
     async fn key_confirm_delete(&mut self, code: KeyCode) {
@@ -436,7 +509,8 @@ mod tests {
         let source = torrent_of("informe.txt", b"HOLA!").await;
         t.add(source, "informe".into(), dl.clone()).unwrap();
         wait_until(&mut t, |t| t.items[0].has_conflict()).await;
-        let mut app = App::new(t, Config::default(), dl);
+        let config_path = base.join("config").join("config.toml");
+        let mut app = App::new(t, Config::default(), dl, Some(config_path));
         app.refresh().await;
         app
     }
@@ -452,7 +526,7 @@ mod tests {
         assert!(app.mode == Mode::ConfirmOverwrite);
         let text = screen(&mut app);
         assert!(
-            text.contains("Ya existen 1 de sus archivos: informe.txt"),
+            text.contains("Ya existe uno de sus archivos: informe.txt"),
             "{text}"
         );
         assert!(
@@ -486,6 +560,93 @@ mod tests {
         // Sin torrents activos ni avisos pendientes no hay nada que redibujar.
         app.status = None;
         assert!(!app.refresh().await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn theme_picker_previews_saves_and_cancels() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        press(&mut app, KeyCode::Char('n')).await;
+        let path = app.config_path.clone().unwrap();
+
+        // Esc deshace la vista previa y no guarda nada.
+        press(&mut app, KeyCode::Char('t')).await;
+        press(&mut app, KeyCode::Down).await;
+        assert_eq!(app.theme.id, "neon");
+        assert!(screen(&mut app).contains("Neón"));
+        press(&mut app, KeyCode::Esc).await;
+        assert_eq!(app.theme.id, "clasico");
+        assert!(!path.exists());
+
+        // Enter lo guarda sin tocar el resto de la configuración.
+        press(&mut app, KeyCode::Char('t')).await;
+        press(&mut app, KeyCode::Down).await;
+        press(&mut app, KeyCode::Enter).await;
+        let saved = Config::load_from(&path).unwrap();
+        assert_eq!(saved.theme, "neon");
+        assert_eq!(saved.download_dir, Config::default().download_dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_theme_and_dialog_renders_at_any_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        app.browser = Some(FileBrowser::new(tmp.path().to_path_buf()));
+        app.modal_error = Some("error".into());
+        app.speed_history = [0, 5_000_000, 1].into();
+        for truecolor in [true, false] {
+            app.truecolor = truecolor;
+            for theme in &theme::THEMES {
+                app.theme = theme;
+                for mode in [
+                    Mode::Normal,
+                    Mode::AddMagnet,
+                    Mode::FileBrowser,
+                    Mode::Settings,
+                    Mode::ConfirmDelete,
+                    Mode::ConfirmOverwrite,
+                    Mode::Themes,
+                ] {
+                    app.mode = mode;
+                    for (w, h) in [(1, 1), (20, 5), (80, 24), (200, 60)] {
+                        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+                        terminal.draw(|f| ui::render(f, &mut app)).unwrap();
+                        let rgb = |c| matches!(c, ratatui::style::Color::Rgb(..));
+                        let buffer = terminal.backend().buffer();
+                        let uses_rgb = buffer.content.iter().any(|c| rgb(c.fg) || rgb(c.bg));
+                        assert!(truecolor || !uses_rgb, "{} {w}x{h}", theme.id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn footer_fits_in_80_columns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        for mode in [Mode::Normal, Mode::FileBrowser, Mode::ConfirmOverwrite] {
+            app.mode = mode;
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| ui::render(f, &mut app)).unwrap();
+            let text = terminal.backend().to_string();
+            let footer = text.lines().last().unwrap();
+            let last = ["salir", "cancelar", "luego"];
+            assert!(last.iter().any(|w| footer.contains(w)), "{footer}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn speed_graph_empties_and_stops_redrawing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        assert!(!app.sample_speed());
+        app.speed_history.push_back(1000);
+        for _ in 0..SPEED_SAMPLES - 1 {
+            assert!(app.sample_speed());
+        }
+        assert!(!app.sample_speed());
+        assert_eq!(app.speed_history.len(), SPEED_SAMPLES);
     }
 
     #[tokio::test(flavor = "multi_thread")]
