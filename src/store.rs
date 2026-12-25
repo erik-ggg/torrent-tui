@@ -1,7 +1,12 @@
-use std::path::PathBuf;
+use std::{
+    fs::{File, OpenOptions, TryLockError},
+    path::PathBuf,
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+
+use crate::fsutil;
 
 /// Torrent guardado entre ejecuciones.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,6 +18,10 @@ pub struct Entry {
     pub dir: PathBuf,
     #[serde(default)]
     pub paused: bool,
+    /// Ya se empezó a descargar: los archivos de su carpeta son suyos y se puede continuar.
+    /// Si es falso y hay archivos con esos nombres, se pregunta antes de tocarlos.
+    #[serde(default)]
+    pub started: bool,
     /// Enlace magnet; si falta, se usa la copia `torrents/<id>.torrent`.
     pub magnet: Option<String>,
     /// Resumen final si ya se completó (no se vuelve a añadir a la sesión).
@@ -43,11 +52,40 @@ struct StoreFile {
 /// Lista de torrents en `<dir>/torrents.toml` y copias de los .torrent en `<dir>/torrents/`.
 pub struct Store {
     dir: PathBuf,
+    /// Bloqueo del directorio mientras la aplicación está abierta (se libera al cerrarla).
+    _lock: Option<File>,
 }
 
 impl Store {
-    pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+    /// Abre el directorio de datos. Falla si otra instancia lo está usando, porque cada una
+    /// sobrescribiría la lista de la otra.
+    pub fn open(dir: PathBuf) -> Result<Self> {
+        let copies = dir.join("torrents");
+        std::fs::create_dir_all(&copies)
+            .with_context(|| format!("no se pudo crear {}", copies.display()))?;
+        let path = dir.join("lock");
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("no se pudo abrir {}", path.display()))?;
+        let lock = match file.try_lock() {
+            Ok(()) => Some(file),
+            Err(TryLockError::WouldBlock) => {
+                bail!(
+                    "torrent-tui ya está abierto en otra ventana ({})",
+                    dir.display()
+                )
+            }
+            // Hay sistemas de archivos sin bloqueos (algunas unidades de red): seguimos sin él.
+            Err(TryLockError::Error(_)) => None,
+        };
+        let store = Self { dir, _lock: lock };
+        // Los datos de versiones anteriores se crearon legibles para otros usuarios.
+        fsutil::restrict(&copies, 0o700);
+        fsutil::restrict(&store.list_path(), 0o600);
+        Ok(store)
     }
 
     fn list_path(&self) -> PathBuf {
@@ -70,28 +108,14 @@ impl Store {
     }
 
     pub fn save(&self, entries: &[Entry]) -> Result<()> {
-        std::fs::create_dir_all(&self.dir)
-            .with_context(|| format!("no se pudo crear {}", self.dir.display()))?;
         let text = toml::to_string_pretty(&StoreFile {
             torrent: entries.to_vec(),
         })?;
-        // Escritura atómica para no dejar la lista a medias si algo falla.
-        let path = self.list_path();
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)
-            .with_context(|| format!("no se pudo escribir {}", tmp.display()))?;
-        std::fs::rename(&tmp, &path)
-            .with_context(|| format!("no se pudo escribir {}", path.display()))
+        fsutil::write_private(&self.list_path(), text.as_bytes())
     }
 
     pub fn write_torrent(&self, id: &str, bytes: &[u8]) -> Result<()> {
-        let path = self.torrent_path(id);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("no se pudo crear {}", parent.display()))?;
-        }
-        std::fs::write(&path, bytes)
-            .with_context(|| format!("no se pudo escribir {}", path.display()))
+        fsutil::write_private(&self.torrent_path(id), bytes)
     }
 
     pub fn read_torrent(&self, id: &str) -> Result<Vec<u8>> {
@@ -126,6 +150,7 @@ mod tests {
                 label: "ubuntu.torrent".into(),
                 dir: "/descargas".into(),
                 paused: true,
+                started: true,
                 magnet: None,
                 completed: None,
             },
@@ -134,6 +159,7 @@ mod tests {
                 label: "Sintel".into(),
                 dir: "/descargas".into(),
                 paused: false,
+                started: false,
                 magnet: Some("magnet:?xt=urn:btih:abc".into()),
                 completed: Some(Completed {
                     name: Some("Sintel".into()),
@@ -151,7 +177,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
-        let store = Store::new(tmp.path().join("datos"));
+        let store = Store::open(tmp.path().join("datos")).unwrap();
         assert!(store.load().unwrap().is_empty());
         store.save(&sample()).unwrap();
         assert_eq!(store.load().unwrap(), sample());
@@ -161,11 +187,50 @@ mod tests {
     #[test]
     fn torrent_files() {
         let tmp = tempfile::tempdir().unwrap();
-        let store = Store::new(tmp.path().to_path_buf());
+        let store = Store::open(tmp.path().to_path_buf()).unwrap();
         store.write_torrent("x", b"d4:infoe").unwrap();
         assert_eq!(store.read_torrent("x").unwrap(), b"d4:infoe");
         store.remove_torrent("x");
         assert!(store.read_torrent("x").is_err());
+    }
+
+    #[test]
+    fn second_instance_is_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = Store::open(tmp.path().to_path_buf()).unwrap();
+        let err = Store::open(tmp.path().to_path_buf()).err().unwrap();
+        assert!(err.to_string().contains("ya está abierto"));
+        drop(first);
+        assert!(Store::open(tmp.path().to_path_buf()).is_ok());
+    }
+
+    #[test]
+    fn reads_lists_from_older_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = "[[torrent]]\nid = \"a\"\nlabel = \"x\"\ndir = \"/d\"\npaused = false\n";
+        std::fs::write(tmp.path().join("torrents.toml"), old).unwrap();
+        let store = Store::open(tmp.path().to_path_buf()).unwrap();
+        assert!(!store.load().unwrap()[0].started);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        // Lista creada por una versión anterior, legible por todos.
+        let list = tmp.path().join("torrents.toml");
+        std::fs::write(&list, "").unwrap();
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mode = |p: PathBuf| p.metadata().unwrap().permissions().mode() & 0o777;
+
+        let store = Store::open(tmp.path().to_path_buf()).unwrap();
+        store.write_torrent("x", b"d4:infoe").unwrap();
+        assert_eq!(mode(list.clone()), 0o600);
+        assert_eq!(mode(tmp.path().join("torrents")), 0o700);
+        assert_eq!(mode(store.torrent_path("x")), 0o600);
+        store.save(&sample()).unwrap();
+        assert_eq!(mode(list), 0o600);
     }
 
     #[test]

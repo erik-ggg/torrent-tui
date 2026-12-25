@@ -24,7 +24,7 @@ torrent-tui "magnet:?xt=urn:btih:..."
 | Tecla | Acción |
 | --- | --- |
 | `↑` / `↓` | Seleccionar torrent |
-| `p` | Pausar / reanudar el seleccionado |
+| `p` | Pausar / reanudar el seleccionado (o decidir, si está en "Ya existe") |
 | `d` | Quitar de la lista (pide confirmación `y`/`n`; nunca borra archivos) |
 | `m` | Añadir un enlace magnet (pegar y Enter) |
 | `o` | Explorador de archivos para elegir un `.torrent` |
@@ -35,6 +35,16 @@ torrent-tui "magnet:?xt=urn:btih:..."
 En el explorador: `↑`/`↓` mover, `Enter` abre la carpeta o añade el `.torrent`, `Backspace`/`←` sube a la carpeta superior, `Esc` cancela. Solo muestra carpetas y archivos `.torrent` (sin ocultos) y empieza en tu carpeta personal o en la última carpeta usada.
 
 La tabla muestra nombre, estado, porcentaje, tamaño, velocidad y ETA; debajo, el detalle del torrent seleccionado (carpeta, peers, descargado/restante y archivos). La barra de estado muestra la velocidad total de descarga y avisos (por ejemplo, si el torrent ya estaba en la lista). Al terminar, cada torrent muestra "Completado" y se retira de la sesión (sin borrar los archivos).
+
+## Archivos que ya existen
+
+Si al añadir un torrent ya hay archivos con los mismos nombres en su carpeta, no se tocan: el torrent queda en "Ya existe" y se pregunta qué hacer.
+
+- `y`: usarlos. Se conserva lo que coincida con el torrent y **se sobrescribe el resto**.
+- `n`: quitar el torrent de la lista, sin tocar los archivos.
+- `Esc`: decidirlo más tarde con `p`.
+
+Los torrents que ya habían empezado a descargarse continúan sin preguntar. Los que estaban a medias en una lista guardada por una versión anterior preguntan una vez.
 
 ## Configuración
 
@@ -57,8 +67,10 @@ La lista se guarda automáticamente y se recupera al volver a abrir la aplicaci�
 
 Se guarda en `torrents.toml` y `torrents/` dentro del directorio de datos (en macOS: `~/Library/Application Support/torrent-tui/`; en Linux: `~/.local/share/torrent-tui/`). `TORRENT_TUI_CONFIG_DIR` también cambia esta ubicación.
 
+En macOS y Linux estos archivos solo los puede leer tu usuario, porque los enlaces pueden incluir claves de trackers privados. Solo puede haber una instancia abierta por directorio de datos.
+
 ## Sin subida
 
-La subida está desactivada con la feature `disable-upload` de librqbit (no se anuncian piezas ni se atienden peticiones), no se abre puerto de escucha y no hay persistencia ni API HTTP. La lista de torrents no se conserva entre ejecuciones.
+La subida está desactivada con la feature `disable-upload` de librqbit (no se anuncian piezas ni se atienden peticiones), no se abre puerto de escucha y no hay API HTTP. La persistencia propia de librqbit tampoco se usa: la lista la guarda la aplicación (ver arriba).
 
 Nota: al no subir, algunos peers pueden estrangularte (choke) o ignorarte, por lo que las descargas pueden ser más lentas que con un cliente normal.

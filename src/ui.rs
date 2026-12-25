@@ -51,12 +51,17 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         ),
         Mode::FileBrowser => render_browser(frame, app),
         Mode::ConfirmDelete => render_confirm(frame, app),
+        Mode::ConfirmOverwrite => render_conflict(frame, app),
     }
 }
 
 fn state_style(state: &State) -> (String, Color) {
     match state {
         State::FetchingMetadata => ("Obteniendo metadatos...".to_string(), Color::Yellow),
+        State::Conflict { count, .. } => (
+            format!("Ya existen {count} archivos con esos nombres (p para decidir)"),
+            Color::Yellow,
+        ),
         State::Checking => ("Comprobando archivos...".to_string(), Color::Yellow),
         State::Downloading => ("Descargando".to_string(), Color::Cyan),
         State::Completed => ("Completado".to_string(), Color::Green),
@@ -120,6 +125,7 @@ fn render_table(frame: &mut Frame, app: &mut App, area: Rect) {
             let text = match s.state {
                 State::Error(_) => "Error".to_string(),
                 State::FetchingMetadata => "Metadatos...".to_string(),
+                State::Conflict { .. } => "Ya existe".to_string(),
                 State::Checking => "Comprobando".to_string(),
                 _ => text,
             };
@@ -229,6 +235,8 @@ fn render_detail(frame: &mut Frame, sel: Option<(&str, &Snapshot)>, area: Rect) 
     let items: Vec<ListItem> = s
         .files
         .iter()
+        // Solo los que caben: un torrent puede tener decenas de miles.
+        .take(files.height as usize)
         .map(|f| {
             let pct = if f.size == 0 {
                 100.0
@@ -275,6 +283,7 @@ fn render_footer(frame: &mut Frame, mode: Mode, area: Rect) {
             " ↑/↓ mover  Enter abrir/añadir  Backspace/← carpeta superior  Esc cancelar"
         }
         Mode::ConfirmDelete => " y confirmar  n/Esc cancelar",
+        Mode::ConfirmOverwrite => " y usar esos archivos  n quitar de la lista  Esc decidir luego",
     };
     frame.render_widget(Paragraph::new(text).dark_gray(), area);
 }
@@ -361,6 +370,8 @@ fn render_confirm(frame: &mut Frame, app: &App) {
         .map(|t| t.display_name())
         .unwrap_or("");
     let area = centered(frame.area(), 70, 5);
+    // Un nombre largo ocuparía varias líneas y taparía las opciones.
+    let name = truncate(name, area.width.saturating_sub(24) as usize);
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(vec![
@@ -370,6 +381,32 @@ fn render_confirm(frame: &mut Frame, app: &App) {
         ])
         .wrap(Wrap { trim: false })
         .block(Block::bordered().title(" Confirmar ")),
+        area,
+    );
+}
+
+fn render_conflict(frame: &mut Frame, app: &App) {
+    let Some(t) = app.table.selected().and_then(|i| app.torrents.items.get(i)) else {
+        return;
+    };
+    let State::Conflict { count, first } = &t.snapshot.state else {
+        return;
+    };
+    let area = centered(frame.area(), 76, 9);
+    let width = area.width.saturating_sub(2) as usize;
+    let line = |text: String| Line::from(truncate(&text, width));
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(vec![
+            line(format!("Torrent: {}", t.display_name())),
+            line(format!("Carpeta: {}", t.snapshot.output)),
+            line(format!("Ya existen {count} de sus archivos: {first}")),
+            Line::from("Si son de otra cosa, usarlos los sobrescribirá sin remedio.".red()),
+            Line::default(),
+            Line::from("[y] usarlos y continuar la descarga".bold()),
+            Line::from("[n] quitar el torrent (no toca los archivos)   [Esc] luego".bold()),
+        ])
+        .block(Block::bordered().title(" Archivos existentes ")),
         area,
     );
 }

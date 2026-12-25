@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod file_browser;
+mod fsutil;
 mod input;
 mod store;
 mod torrent;
@@ -43,8 +44,9 @@ async fn main() -> Result<()> {
         None => config::prepare_dir(&config.download_dir.to_string_lossy())?,
     };
 
+    // Antes de abrir la sesión: falla si ya hay otra instancia usando la misma lista.
+    let store = config::data_dir().map(Store::open).transpose()?;
     let session = create_session(download_dir.clone()).await?;
-    let store = config::data_dir().map(Store::new);
     let mut torrents = Torrents::new(session, download_dir.clone(), store);
     // Primero los de la ejecución anterior; los repetidos por CLI se avisarán como duplicados.
     torrents.restore()?;

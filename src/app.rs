@@ -35,6 +35,8 @@ pub enum Mode {
     FileBrowser,
     Settings,
     ConfirmDelete,
+    /// El torrent seleccionado sobrescribiría archivos que ya existen.
+    ConfirmOverwrite,
 }
 
 /// Mensaje transitorio de la barra de estado.
@@ -105,15 +107,19 @@ impl App {
         let mut last_refresh = Instant::now();
         // Primera instantánea inmediata para no mostrar filas vacías.
         self.refresh().await;
+        // Solo se redibuja cuando algo puede haber cambiado, para no gastar CPU en reposo.
+        let mut dirty = true;
         while !self.quit {
-            terminal.draw(|f| ui::render(f, self))?;
+            if dirty {
+                terminal.draw(|f| ui::render(f, self))?;
+                dirty = false;
+            }
 
             // Procesa todos los eventos pendientes antes de redibujar: en Windows el
             // pegado llega como una tecla por carácter (sin bracketed paste) y
             // redibujar tras cada una hace que el texto aparezca muy despacio.
-            let mut handled = false;
             while !self.quit && event::poll(Duration::ZERO)? {
-                handled = true;
+                dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         self.on_key(key).await;
@@ -122,31 +128,73 @@ impl App {
                     _ => {}
                 }
             }
-            if handled {
+            if dirty {
                 continue;
             }
             tokio::time::sleep(INPUT_POLL).await;
 
             if last_refresh.elapsed() >= REFRESH {
                 last_refresh = Instant::now();
-                self.refresh().await;
+                dirty = self.refresh().await;
             }
         }
+        // Deja guardado lo que haya cambiado desde la última actualización.
+        self.torrents.refresh().await;
         Ok(())
     }
 
-    async fn refresh(&mut self) {
+    /// Actualiza los torrents y devuelve si hay que redibujar.
+    async fn refresh(&mut self) -> bool {
+        // Antes de actualizar, para incluir los que se completen ahora.
+        let mut dirty = self.torrents.is_active();
+        let selected = self
+            .table
+            .selected()
+            .and_then(|i| self.torrents.items.get(i))
+            .map(|t| t.id().to_string());
         for notice in self.torrents.refresh().await {
             self.notify(notice, false);
+            dirty = true;
         }
-        self.sync_selection();
+        self.keep_selection(selected);
+        if self.mode == Mode::Normal
+            && let Some(i) = self
+                .torrents
+                .items
+                .iter()
+                .position(|t| t.has_conflict() && !t.conflict_asked)
+        {
+            self.table.select(Some(i));
+            self.ask_conflict(i);
+        }
         if self
             .status
             .as_ref()
             .is_some_and(|s| s.since.elapsed() >= STATUS_TTL)
         {
             self.status = None;
+            dirty = true;
         }
+        dirty
+    }
+
+    /// Al actualizar pueden desaparecer filas (duplicados): la selección sigue al mismo torrent
+    /// para que un diálogo de confirmación abierto no acabe actuando sobre otro.
+    fn keep_selection(&mut self, id: Option<String>) {
+        let index = id.and_then(|id| self.torrents.items.iter().position(|t| t.id() == id));
+        if index.is_some() {
+            self.table.select(index);
+        } else {
+            self.sync_selection();
+            if matches!(self.mode, Mode::ConfirmDelete | Mode::ConfirmOverwrite) {
+                self.mode = Mode::Normal;
+            }
+        }
+    }
+
+    fn ask_conflict(&mut self, idx: usize) {
+        self.torrents.items[idx].conflict_asked = true;
+        self.mode = Mode::ConfirmOverwrite;
     }
 
     fn notify(&mut self, text: impl Into<String>, is_error: bool) {
@@ -179,6 +227,7 @@ impl App {
             Mode::FileBrowser => self.key_browser(key.code),
             Mode::Settings => self.key_settings(key.code),
             Mode::ConfirmDelete => self.key_confirm_delete(key.code).await,
+            Mode::ConfirmOverwrite => self.key_confirm_overwrite(key.code).await,
         }
     }
 
@@ -194,6 +243,12 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Up => self.table.select_previous(),
             KeyCode::Down => self.table.select_next(),
+            KeyCode::Char('p')
+                if let Some(i) = self.table.selected()
+                    && self.torrents.items.get(i).is_some_and(|t| t.has_conflict()) =>
+            {
+                self.ask_conflict(i);
+            }
             KeyCode::Char('p') => {
                 if let Some(i) = self.table.selected()
                     && let Err(e) = self.torrents.toggle_pause(i).await
@@ -316,19 +371,35 @@ impl App {
 
     async fn key_confirm_delete(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Char('y' | 'Y') => {
-                if let Some(i) = self.table.selected() {
-                    match self.torrents.remove(i).await {
-                        Ok(()) => self.notify("Torrent quitado de la lista", false),
-                        Err(e) => self.notify(format!("Error al quitar el torrent: {e:#}"), true),
-                    }
-                }
-                self.sync_selection();
-                self.mode = Mode::Normal;
-            }
+            KeyCode::Char('y' | 'Y') => self.remove_selected().await,
             KeyCode::Char('n' | 'N') | KeyCode::Esc => self.mode = Mode::Normal,
             _ => {}
         }
+    }
+
+    async fn key_confirm_overwrite(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y' | 'Y') => {
+                if let Some(i) = self.table.selected() {
+                    self.torrents.accept_existing(i);
+                }
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Char('n' | 'N') => self.remove_selected().await,
+            KeyCode::Esc => self.mode = Mode::Normal,
+            _ => {}
+        }
+    }
+
+    async fn remove_selected(&mut self) {
+        if let Some(i) = self.table.selected() {
+            match self.torrents.remove(i).await {
+                Ok(()) => self.notify("Torrent quitado de la lista", false),
+                Err(e) => self.notify(format!("Error al quitar el torrent: {e:#}"), true),
+            }
+        }
+        self.sync_selection();
+        self.mode = Mode::Normal;
     }
 
     fn add(&mut self, source: librqbit::AddTorrent<'static>, label: String) {
@@ -336,5 +407,107 @@ impl App {
             self.notify(format!("No se pudo guardar el torrent: {e:#}"), true);
         }
         self.sync_selection();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+    use crate::torrent::{
+        State,
+        testutil::{torrent_of, torrents, wait_until},
+    };
+
+    fn screen(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| ui::render(f, app)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    /// Aplicación con un torrent que choca con un archivo existente.
+    async fn app_with_conflict(base: &Path) -> App {
+        let mut t = torrents(base).await;
+        let dl = base.join("dl");
+        std::fs::write(dl.join("informe.txt"), "documento del usuario").unwrap();
+        let source = torrent_of("informe.txt", b"HOLA!").await;
+        t.add(source, "informe".into(), dl.clone()).unwrap();
+        wait_until(&mut t, |t| t.items[0].has_conflict()).await;
+        let mut app = App::new(t, Config::default(), dl);
+        app.refresh().await;
+        app
+    }
+
+    async fn press(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE)).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn conflict_dialog_flow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        assert!(app.mode == Mode::ConfirmOverwrite);
+        let text = screen(&mut app);
+        assert!(
+            text.contains("Ya existen 1 de sus archivos: informe.txt"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[y] usarlos") && text.contains("[n] quitar"),
+            "{text}"
+        );
+
+        // Esc lo deja para luego: no vuelve a preguntar solo, pero sí con `p`.
+        press(&mut app, KeyCode::Esc).await;
+        app.refresh().await;
+        assert!(app.mode == Mode::Normal);
+        press(&mut app, KeyCode::Char('p')).await;
+        assert!(app.mode == Mode::ConfirmOverwrite);
+
+        press(&mut app, KeyCode::Char('y')).await;
+        assert!(app.mode == Mode::Normal);
+        wait_until(&mut app.torrents, |t| {
+            t.items[0].snapshot.state == State::Downloading
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rejecting_conflict_removes_only_the_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        press(&mut app, KeyCode::Char('n')).await;
+        assert!(app.torrents.items.is_empty() && app.mode == Mode::Normal);
+        let kept = std::fs::read(tmp.path().join("dl").join("informe.txt")).unwrap();
+        assert_eq!(kept, b"documento del usuario");
+        // Sin torrents activos ni avisos pendientes no hay nada que redibujar.
+        app.status = None;
+        assert!(!app.refresh().await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_dialog_follows_its_torrent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_conflict(tmp.path()).await;
+        press(&mut app, KeyCode::Esc).await;
+        press(&mut app, KeyCode::Char('d')).await;
+        let id = app.torrents.items[0].id().to_string();
+
+        // La fila cambia de sitio: la selección la sigue.
+        let source = torrent_of("otro.txt", b"x").await;
+        let dl = app.download_dir.clone();
+        app.torrents.add(source, "otro".into(), dl).unwrap();
+        app.torrents.items.swap(0, 1);
+        app.keep_selection(Some(id.clone()));
+        assert_eq!(app.table.selected(), Some(1));
+        assert!(app.mode == Mode::ConfirmDelete);
+
+        // La fila desaparece: el diálogo se cierra en vez de apuntar a otro torrent.
+        app.torrents.items.remove(1);
+        app.keep_selection(Some(id));
+        assert!(app.mode == Mode::Normal);
     }
 }

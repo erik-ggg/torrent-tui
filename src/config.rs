@@ -4,6 +4,8 @@ use anyhow::{Context, Result};
 use directories::{ProjectDirs, UserDirs};
 use serde::{Deserialize, Serialize};
 
+use crate::fsutil;
+
 /// Variable de entorno para cambiar el directorio de configuración (útil en pruebas).
 const CONFIG_DIR_ENV: &str = "TORRENT_TUI_CONFIG_DIR";
 
@@ -69,13 +71,8 @@ impl Config {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("no se pudo crear {}", parent.display()))?;
-        }
         let text = toml::to_string_pretty(self)?;
-        std::fs::write(path, text)
-            .with_context(|| format!("no se pudo escribir {}", path.display()))
+        fsutil::write_private(path, text.as_bytes())
     }
 }
 

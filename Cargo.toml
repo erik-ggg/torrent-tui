@@ -7,7 +7,8 @@ edition = "2024"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"
-librqbit = { version = "9.1.0", features = ["disable-upload"] }
+# Sin las features por defecto: `rust-tls` evita OpenSSL y `crypto-hash` (sin mantenimiento).
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
 ratatui = "0.30.2"
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["full"] }
@@ -15,3 +16,8 @@ toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
